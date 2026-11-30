@@ -1,6 +1,6 @@
 """Unit tests for src.parser.
 
-``ask_gemini_json`` is patched in every test, so the suite never calls the real API.
+``ask_llm_json`` is patched in every test, so the suite never calls a real LLM.
 """
 
 from __future__ import annotations
@@ -13,7 +13,15 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from src.models import SyllabusTopic
-from src.parser import DEFAULT_TOPICS, build_prompt, parse_syllabus, read_source_text
+from src.parser import (
+    build_prompt,
+    classify_header,
+    extract_topics_offline,
+    format_topic_lines,
+    parse_syllabus,
+    parse_topic_lines,
+    read_source_text,
+)
 
 SAMPLE_SYLLABUS = """Introduction to Algorithms
 Grading: 70% exam, 30% homework
@@ -26,14 +34,18 @@ Week 2: Dynamic Programming
 
 
 def _return_fallback(prompt: str, fallback_data: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
-    """Behaves like ask_gemini_json without an API key: returns the fallback data."""
+    """Behaves like ask_llm_json without an LLM backend: returns the fallback data."""
     return fallback_data
 
 
 @pytest.fixture(autouse=True)
 def mock_llm() -> Iterator[MagicMock]:
-    with patch("src.parser.ask_gemini_json", side_effect=_return_fallback) as mock:
+    with patch("src.parser.ask_llm_json", side_effect=_return_fallback) as mock:
         yield mock
+
+
+def titles_and_subtopics(text: str) -> list[tuple[str, list[str]]]:
+    return [(topic.title, topic.subtopics) for topic in parse_syllabus(text)]
 
 
 # --------------------------------------------------------------------------- successful parsing
@@ -134,10 +146,219 @@ def test_falls_back_when_llm_raises(mock_llm: MagicMock) -> None:
     assert titles == ["Graphs", "Dynamic Programming"]
 
 
-def test_text_without_headings_returns_default_topics() -> None:
-    topics = parse_syllabus("Office hours are on Tuesdays.")
+def test_offline_parser_reads_hebrew_headings() -> None:
+    topics = parse_syllabus("שבוע 1: גרפים - BFS, DFS\nהרצאה 2: תכנון דינמי")
 
-    assert topics == list(DEFAULT_TOPICS)
+    assert [(topic.title, topic.subtopics) for topic in topics] == [
+        ("גרפים", ["BFS", "DFS"]),
+        ("תכנון דינמי", []),
+    ]
+
+
+def test_offline_parser_reads_numbered_outline_and_skips_admin_lines() -> None:
+    syllabus = """Operating Systems - Fall 2026
+Instructor: Dr. Cohen, cohen@uni.ac.il
+1. Processes and threads
+   1.1 Context switching
+   1.2 Thread pools
+2. Grading policy
+   - Final exam 70%
+3. Scheduling: FCFS, round robin, priority scheduling
+4. Deadlocks
+"""
+    topics = parse_syllabus(syllabus)
+
+    assert [(topic.title, topic.subtopics) for topic in topics] == [
+        ("Processes and threads", ["Context switching", "Thread pools"]),
+        ("Scheduling", ["FCFS", "round robin", "priority scheduling"]),
+        ("Deadlocks", []),
+    ]
+
+
+def test_offline_parser_reads_markdown_headings() -> None:
+    topics = parse_syllabus("# Databases\n## Relational model\n- Keys\n## SQL\n- Joins\n- Aggregation")
+
+    assert [(topic.title, topic.subtopics) for topic in topics] == [
+        ("Databases", []),
+        ("Relational model", ["Keys"]),
+        ("SQL", ["Joins", "Aggregation"]),
+    ]
+
+
+def test_offline_parser_spots_known_concepts_in_free_text() -> None:
+    text = "In this course students learn hash tables, then graphs with Dijkstra, and finally dynamic programming."
+    titles = [topic.title for topic in parse_syllabus(text)]
+
+    assert titles == ["Hash tables", "Graphs", "Dijkstra", "Dynamic programming"]
+
+
+def test_description_line_is_not_mistaken_for_a_topic() -> None:
+    titles = [topic.title for topic in parse_syllabus("Course description: arrays, stacks and queues")]
+
+    assert titles == ["Arrays", "Stacks", "Queues"]
+
+
+def test_text_without_topics_returns_empty_list() -> None:
+    assert parse_syllabus("Office hours are on Tuesdays.") == []
+
+
+# --------------------------------------------------------------------------- section-aware parsing
+
+
+def test_hebrew_topic_section_with_bullets_ignores_metadata_and_bibliography() -> None:
+    syllabus = """מבוא למבני נתונים
+מספר קורס: 1234
+היקף הקורס: 2 ש"ש, 3 נ"ז
+שם מרצה: ד"ר ישראלי
+דרישות קדם: מבוא למדעי המחשב, מתמטיקה בדידה
+תיאור הקורס: הקורס עוסק במבני נתונים בסיסיים, ניתוח סיבוכיות ותכנון אלגוריתמים.
+נושאי הקורס :
+● רשימות מקושרות.
+● מחסניות, תורים ותורי עדיפויות.
+● עצי חיפוש בינאריים
+● טבלאות גיבוב
+תוצרי למידה: בסיום הקורס הסטודנטים יוכלו לנתח מבני נתונים.
+שיטת ההערכה: מבחן 80%, תרגילים 20%.
+ביבליוגרפיה:
+1. Cormen T., Introduction to Algorithms, 3rd ed. MIT Press (2009).
+2. ש. כהן, מבני נתונים, הוצאת האוניברסיטה, מהדורה שנייה.
+"""
+    assert titles_and_subtopics(syllabus) == [
+        ("רשימות מקושרות", []),
+        ("מחסניות, תורים ותורי עדיפויות", ["מחסניות", "תורים", "תורי עדיפויות"]),
+        ("עצי חיפוש בינאריים", []),
+        ("טבלאות גיבוב", []),
+    ]
+
+
+def test_english_course_outline_with_nested_items_and_textbook_list() -> None:
+    syllabus = """PSY 101 - Introduction to Psychology
+Instructor: Prof. Smith (smith@uni.edu)
+Course Outline
+1. Research methods
+   - Experiments
+   - Correlational studies
+2. Biological bases of behavior
+   - Neurons
+   - The brain
+3. Learning and memory
+Required Textbooks
+1. Myers, D. Psychology, 12th ed. Worth Publishers (2018).
+Grading
+- Midterm 40%
+- Final 60%
+"""
+    assert titles_and_subtopics(syllabus) == [
+        ("Research methods", ["Experiments", "Correlational studies"]),
+        ("Biological bases of behavior", ["Neurons", "The brain"]),
+        ("Learning and memory", []),
+    ]
+
+
+def test_schedule_table_with_dates_and_exam_rows() -> None:
+    syllabus = """Course Schedule
+Week | Date | Topic | Reading
+1 | 03/09 | Supply and demand | Ch. 1
+2 | 10/09 | Elasticity | Ch. 2
+3 | 17/09 | Midterm exam |
+4 | 24/09 | Market structures | Ch. 4
+Assessment: two problem sets and a final exam.
+"""
+    assert [topic.title for topic in parse_syllabus(syllabus)] == [
+        "Supply and demand",
+        "Elasticity",
+        "Market structures",
+    ]
+
+
+def test_weekly_headings_with_dates() -> None:
+    syllabus = """Linear Algebra - Spring
+Week 1 (12/02): Vector spaces - subspaces, span, linear independence
+Week 2 (19/02): Linear maps
+Week 3: Eigenvalues and eigenvectors
+Week 4: Final exam review session
+"""
+    assert titles_and_subtopics(syllabus)[:3] == [
+        ("Vector spaces", ["subspaces", "span", "linear independence"]),
+        ("Linear maps", []),
+        ("Eigenvalues and eigenvectors", []),
+    ]
+
+
+def test_inline_topics_header() -> None:
+    syllabus = "Biology 1\nTopics covered: cell structure, genetics, evolution and ecology\nGrading: 100% final exam"
+    assert [topic.title for topic in parse_syllabus(syllabus)] == ["cell structure", "genetics", "evolution", "ecology"]
+
+
+def test_plain_lines_in_a_content_section() -> None:
+    syllabus = """Microeconomics
+Course content
+Consumer theory
+Producer theory
+Perfect competition
+Monopoly and oligopoly
+Assessment
+Final exam 100%
+"""
+    assert [topic.title for topic in parse_syllabus(syllabus)] == [
+        "Consumer theory",
+        "Producer theory",
+        "Perfect competition",
+        "Monopoly and oligopoly",
+    ]
+
+
+def test_wrapped_bullet_lines_are_joined() -> None:
+    syllabus = "Topics:\n- Conditional probability, inde-\npendence and Bayes\n- Random variables"
+    assert [topic.title for topic in parse_syllabus(syllabus)] == [
+        "Conditional probability, independence and Bayes",
+        "Random variables",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("label", "kind"),
+    [
+        ("Course topics", "topics"),
+        ("נושאי הקורס", "topics"),
+        ("Exam topics", "topics"),
+        ("Grading structure", "admin"),
+        ("ביבליוגרפיה", "admin"),
+        ("שיטת ההערכה", "admin"),
+        ("Week 1", None),
+        ("Graphs", None),
+    ],
+)
+def test_classify_header(label: str, kind: str | None) -> None:
+    assert classify_header(label) == kind
+
+
+def test_offline_extraction_needs_no_llm() -> None:
+    topics = extract_topics_offline("Topics:\n1. Graphs\n2. Trees")
+    assert [topic.title for topic in topics] == ["Graphs", "Trees"]
+
+
+def test_llm_prompt_includes_rule_based_draft(mock_llm: MagicMock) -> None:
+    parse_syllabus("Topics:\n1. Graphs: BFS, DFS\n2. Trees")
+    prompt = mock_llm.call_args.args[0]
+    assert "Graphs: BFS, DFS" in prompt
+    assert "pre-parser" in prompt
+
+
+# --------------------------------------------------------------------------- manual editing
+
+
+def test_topic_lines_round_trip() -> None:
+    topics = [
+        SyllabusTopic(id="t1", title="Graphs", subtopics=["BFS", "DFS"]),
+        SyllabusTopic(id="t2", title="Trees"),
+    ]
+    assert parse_topic_lines(format_topic_lines(topics)) == topics
+
+
+def test_parse_topic_lines_ignores_bullets_and_blank_lines() -> None:
+    topics = parse_topic_lines("- Graphs: BFS, DFS\n\n2. Trees\n")
+    assert [(topic.title, topic.subtopics) for topic in topics] == [("Graphs", ["BFS", "DFS"]), ("Trees", [])]
 
 
 # --------------------------------------------------------------------------- edge cases
