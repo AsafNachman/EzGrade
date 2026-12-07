@@ -4,6 +4,22 @@ AI-powered study & exam generator: turns any course syllabus into a customized m
 
 **Team:** Asaf Nachman, Roi Hatamov, Ilai Sformes, Eliran Keinan, Yuval Mitrani, Salah Jaber
 
+**Who it is for:** university and college students preparing for a course exam, who want course-specific practice questions and a clear picture of their weak topics.
+
+**Current state:** a working MVP. All three user stories work end to end: syllabus to topics, topics to exam (central story), and exam to grade and weak topics. It runs with a free local AI model, with Gemini, or without AI (offline mode), and has 239 automated tests. Next: measuring the success metrics on 5 public syllabi (see the backlog).
+
+## Documentation
+
+| Document | Contents |
+| --- | --- |
+| [Proposal](docs/01-proposal.md) | Problem, users, alternatives, objectives and metrics, first version, risks, AI use, open questions |
+| [Requirements](docs/03-requirements.md) | User stories (central story marked), acceptance tests, use case |
+| [Design](docs/04-design.md) | Architecture, components, design pattern, design alternatives, task allocation |
+| [Backlog](docs/backlog.md) | All tasks with priority and status |
+| [AI usage](docs/ai-usage.md) | AI tools and model versions used, and where their output was wrong |
+| Diagrams | [Use case](docs/diagrams/use-case.png) · [Class](docs/diagrams/class-diagram.png) · [Sequence](docs/diagrams/sequence.png) |
+| [Main screen sketch](docs/ui-sketch.png) | The "Configure exam" screen |
+
 ## How it works
 
 1. **Upload a syllabus** (PDF, .txt, .md, or pasted text) and EzGrade extracts the course topics and subtopics.
@@ -130,5 +146,5 @@ src/
   models.py      Shared Pydantic data models
   storage.py     Saving exams/results and Markdown export
 tests/           pytest unit tests
-docs/            Project proposal
+docs/            Proposal, requirements, design, backlog, AI usage, diagrams, UI sketch
 ```

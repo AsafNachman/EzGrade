@@ -1,0 +1,43 @@
+sequenceDiagram
+    autonumber
+    actor S as Student
+    participant UI as Streamlit UI (app.py)
+    participant P as Parser (parser.py)
+    participant G as ExamGenerator
+    participant L as LLM client (llm_client.py)
+    participant AI as AI engine (Ollama / Gemini)
+    participant V as Validator
+    participant DB as Storage (data/)
+
+    S->>UI: Upload syllabus PDF
+    UI->>P: parse_syllabus(file)
+    P->>P: read text (pypdf) + rule-based draft of topics
+    P->>L: ask_llm_json(prompt with draft, topics schema)
+    L->>AI: chat request (JSON schema)
+    AI-->>L: topics JSON
+    alt AI unavailable or invalid JSON
+        L-->>P: fallback (rule-based draft)
+    else valid JSON
+        L-->>P: refined topics
+    end
+    P-->>UI: list of SyllabusTopic
+    UI-->>S: show topics (editable)
+
+    S->>UI: Choose topics, difficulty, N questions, "Generate exam"
+    UI->>G: generate_exam(topics, N, on_progress)
+    loop until N questions or retry limit
+        G->>G: plan_batch() - topics with the largest deficit
+        G->>L: ask_llm_json(batch prompt, question schema)
+        L->>AI: chat request
+        AI-->>L: questions (solution first, then answer)
+        L-->>G: questions JSON or fallback
+        G->>G: validate, drop duplicates
+        G-->>UI: on_progress(done, N)
+    end
+    opt fewer than N questions
+        G->>G: top up with offline questions
+    end
+    G-->>UI: Exam
+    UI->>V: validate_exam(exam)
+    UI->>DB: save_exam(exam)
+    UI-->>S: show the exam

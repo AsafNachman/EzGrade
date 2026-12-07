@@ -1,0 +1,104 @@
+classDiagram
+    direction LR
+
+    class SyllabusTopic {
+        +str id
+        +str title
+        +list~str~ subtopics
+    }
+    class Question {
+        +str id
+        +str topic_id
+        +str question_text
+        +list~str~ options
+        +int correct_index
+        +str explanation
+        +str difficulty
+    }
+    class Exam {
+        +str id
+        +list~SyllabusTopic~ topics
+        +str difficulty
+        +list~Question~ questions
+        +topics_by_id() dict
+        +questions_by_id() dict
+    }
+    class ExamSubmission {
+        +str exam_id
+        +dict user_answers
+    }
+    class TopicScore {
+        +str topic_title
+        +int correct
+        +int total
+        +float percentage
+        +bool is_weakness
+    }
+    class ExamResult {
+        +str exam_id
+        +float total_score
+        +list~TopicScore~ topic_breakdown
+        +weaknesses() list
+    }
+
+    Exam "1" *-- "1..*" SyllabusTopic
+    Exam "1" *-- "1..*" Question
+    Question "*" --> "1" SyllabusTopic : topic_id
+    ExamSubmission ..> Exam : answers
+    ExamResult "1" *-- "*" TopicScore
+    ExamResult ..> Exam : grades
+
+    class ExamGenerator {
+        -DifficultyStrategy strategy
+        +set_strategy(strategy)
+        +generate_exam(topics, num_questions, on_progress) Exam
+    }
+    class DifficultyStrategy {
+        <<abstract>>
+        +str name
+        +get_prompt_instructions() str
+        +build_prompt(topics, num_questions) str
+    }
+    class EasyDifficultyStrategy
+    class MediumDifficultyStrategy
+    class HardDifficultyStrategy
+    DifficultyStrategy <|-- EasyDifficultyStrategy
+    DifficultyStrategy <|-- MediumDifficultyStrategy
+    DifficultyStrategy <|-- HardDifficultyStrategy
+    ExamGenerator o--> DifficultyStrategy : uses
+    ExamGenerator ..> Exam : creates
+
+    class LLMProvider {
+        <<abstract>>
+        +str name
+        +model() str
+        +generate(prompt, json_schema) str
+    }
+    class GeminiProvider
+    class OllamaProvider {
+        +warm_up()
+    }
+    LLMProvider <|-- GeminiProvider
+    LLMProvider <|-- OllamaProvider
+    ExamGenerator ..> LLMProvider : ask_llm_json()
+
+    class SyllabusParser {
+        <<module parser.py>>
+        +parse_syllabus(path_or_text) list~SyllabusTopic~
+        +extract_topics_offline(text) list~SyllabusTopic~
+    }
+    class Grader {
+        <<module grader.py>>
+        +grade_exam(exam, submission) ExamResult
+    }
+    class Storage {
+        <<module storage.py>>
+        +save_exam(exam)
+        +save_result(result)
+        +list_results() list~ExamResult~
+    }
+    SyllabusParser ..> SyllabusTopic : creates
+    SyllabusParser ..> LLMProvider : ask_llm_json()
+    Grader ..> ExamResult : creates
+    Storage ..> Exam
+    Storage ..> ExamResult

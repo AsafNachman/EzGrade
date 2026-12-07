@@ -1,0 +1,31 @@
+flowchart LR
+    student(["🧑‍🎓 Student"])
+    ai(["🤖 AI engine<br/>(local Ollama model or Gemini)"])
+
+    subgraph EzGrade["EzGrade system"]
+        uc1(["Upload a syllabus<br/>(PDF / text)"])
+        uc2(["Extract course topics"])
+        uc3(["Review and edit topics"])
+        uc4(["Configure an exam<br/>(topics, difficulty, number of questions)"])
+        uc5(["Generate a practice exam ★ central"])
+        uc6(["Take the exam"])
+        uc7(["Get grade, weak topics<br/>and explanations"])
+        uc8(["Download the exam<br/>with answers"])
+        uc9(["Choose the local AI model"])
+        uc10(["Switch UI language<br/>(English / Hebrew)"])
+    end
+
+    student --- uc1
+    student --- uc3
+    student --- uc4
+    student --- uc6
+    student --- uc8
+    student --- uc9
+    student --- uc10
+
+    uc1 -. "«include»" .-> uc2
+    uc4 -. "«include»" .-> uc5
+    uc6 -. "«include»" .-> uc7
+
+    uc2 --- ai
+    uc5 --- ai
